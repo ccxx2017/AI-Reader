@@ -29,6 +29,7 @@
           v-if="showChapterNav" 
           :chapters="chapters"
           :current-chapter="currentChapter"
+          :current-page-index="currentPageIndex"
           @navigate-to-chapter="navigateToChapter"
           @navigate-to-section="navigateToSection"
           @toggle-chapter-nav="toggleChapterNav"
@@ -47,7 +48,6 @@
         <!-- 书籍内容部分 -->
         <BookContent 
           :display-content="displayContent"
-          :page-content-ref="pageContentRef"
           @handle-text-selection="handleTextSelection"
         />
         
@@ -67,7 +67,7 @@
       <BookFooter 
         v-if="!isFooterCollapsed" 
         :current-page-index="currentPageIndex"
-        :total-pages="demoBookContent.length"
+        :total-pages="bookPages.length"
         @previous-page="previousPage"
         @next-page="nextPage"
         @toggle-chapter-nav="toggleChapterNav"
@@ -94,7 +94,7 @@
 </template>
 
 <script setup>
-import { ref, inject, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { marked } from 'marked';
 import BookHeader from './BookHeader.vue';
 import BookContent from './BookContent.vue';
@@ -103,21 +103,14 @@ import ChapterNav from './ChapterNav.vue';
 import BookmarksPanel from './BookmarksPanel.vue';
 import NotesPanel from './NotesPanel.vue';
 import SelectionMenu from './SelectionMenu.vue';
+import { useBookStore } from '../../store/modules/book';
+import { useEventBus } from '../../composables/useEventBus';
 
-// 处理OCR识别结果
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function handleOcrResult(text) {
-  console.log('收到OCR识别结果:', text);
-  // 这里可以添加处理OCR结果的逻辑
-}
+const bookStore = useBookStore();
+const eventBus = useEventBus();
 
-// 模拟书籍数据
-const demoBookContent = ref([
-  // 在此处省略具体内容，会在实际代码中填充
-]);
-
-// 当前页面索引
-const currentPageIndex = ref(0);
+const bookPages = computed(() => bookStore.bookPages);
+const currentPageIndex = computed(() => bookStore.currentPageIndex);
 
 // 当前页面的HTML内容（经过处理的）
 const displayContent = computed(() => {
@@ -143,24 +136,23 @@ function processContent(content) {
 // 获取当前页面内容
 function getCurrentPageContent() {
   // 默认返回空内容
-  if (!demoBookContent.value || demoBookContent.value.length === 0) {
-    return '';
+  if (!bookPages.value || bookPages.value.length === 0) {
+    return '<p>请先拍照或上传一页书籍内容。</p>';
   }
   
-  // 确保索引在有效范围内
-  const index = Math.max(0, Math.min(currentPageIndex.value, demoBookContent.value.length - 1));
+  const index = Math.max(0, Math.min(currentPageIndex.value, bookPages.value.length - 1));
   
-  // 将markdown转换为HTML
   try {
-    return marked.parse(demoBookContent.value[index]);
+    return marked.parse(bookPages.value[index] || '');
   } catch (error) {
     console.error('Markdown转换错误:', error);
     return '<p>内容加载错误</p>';
   }
 }
 
-// 引用DOM元素
-const pageContentRef = ref(null);
+function getPageElement() {
+  return document.querySelector('#book-panel .page');
+}
 
 // 顶部导航栏状态
 const isHeaderCollapsed = ref(false);
@@ -174,13 +166,8 @@ const showChapterNav = ref(false);
 // 书签面板状态
 const showBookmarks = ref(false);
 
-// 章节数据
-const chapters = ref([
-  // 在此处省略具体内容，会在实际代码中填充
-]);
-
-// 当前章节
-const currentChapter = ref(0);
+const chapters = computed(() => bookStore.chapters);
+const currentChapter = computed(() => bookStore.currentChapter);
 
 // 书签数据
 const bookmarks = ref([
@@ -272,7 +259,7 @@ function removeBookmark(index) {
 // 跳转到书签页面
 function navigateToBookmark(bookmark) {
   if (bookmark && typeof bookmark.page === 'number') {
-    currentPageIndex.value = bookmark.page;
+    bookStore.navigatePage(bookmark.page);
     showBookmarks.value = false;
   }
 }
@@ -285,8 +272,7 @@ function navigateToChapter(chapterIndex) {
     const firstPage = chapters.value[chapterIndex].sections[0].page;
     
     // 跳转到该页
-    currentPageIndex.value = firstPage;
-    currentChapter.value = chapterIndex;
+    bookStore.navigatePage(firstPage);
     
     // 关闭章节导航
     showChapterNav.value = false;
@@ -303,8 +289,7 @@ function navigateToSection(chapterIndex, sectionIndex) {
     const page = chapters.value[chapterIndex].sections[sectionIndex].page;
     
     // 跳转到该页
-    currentPageIndex.value = page;
-    currentChapter.value = chapterIndex;
+      bookStore.navigatePage(page);
     
     // 关闭章节导航
     showChapterNav.value = false;
@@ -313,47 +298,11 @@ function navigateToSection(chapterIndex, sectionIndex) {
 
 // 下一页
 function nextPage() {
-  if (currentPageIndex.value < demoBookContent.value.length - 1) {
-    currentPageIndex.value++;
-    updateCurrentChapter();
-  }
+  bookStore.nextPage();
 }
 
-// 上一页
 function previousPage() {
-  if (currentPageIndex.value > 0) {
-    currentPageIndex.value--;
-    updateCurrentChapter();
-  }
-}
-
-// 更新当前章节
-function updateCurrentChapter() {
-  // 根据当前页码确定所在章节
-  for (let i = 0; i < chapters.value.length; i++) {
-    const chapter = chapters.value[i];
-    
-    // 遍历章节中的每个小节
-    for (let j = 0; j < chapter.sections.length; j++) {
-      const section = chapter.sections[j];
-      
-      // 查找章节范围
-      const nextSectionIndex = j + 1;
-      const isLastSection = nextSectionIndex >= chapter.sections.length;
-      const nextSection = !isLastSection ? chapter.sections[nextSectionIndex] : null;
-      const nextChapter = i + 1 < chapters.value.length ? chapters.value[i + 1] : null;
-      const nextChapterFirstSection = nextChapter && nextChapter.sections.length > 0 ? nextChapter.sections[0] : null;
-      
-      const endPage = nextSection ? nextSection.page : 
-                    nextChapterFirstSection ? nextChapterFirstSection.page : 
-                    demoBookContent.value.length;
-      
-      if (currentPageIndex.value >= section.page && currentPageIndex.value < endPage) {
-        currentChapter.value = i;
-        return;
-      }
-    }
-  }
+  bookStore.previousPage();
 }
 
 // 高亮选中的文本
@@ -412,7 +361,10 @@ function searchSelection() {
   if (!selectedText) return;
   
   // 在这里实现搜索功能
-  console.log('搜索选中的文本:', selectedText);
+  eventBus.emit('ask-ai', {
+    message: `请解释这段文字：${selectedText}`,
+    selection: selectedText
+  });
   
   // 清除选择并关闭菜单
   selection.removeAllRanges();
@@ -556,7 +508,7 @@ function markTechnicalTerms(content) {
 // 调整字体大小
 function adjustFontSize(delta) {
   // 获取内容容器
-  const pageContent = pageContentRef.value;
+  const pageContent = getPageElement();
   if (!pageContent) return;
   
   // 获取当前字体大小
@@ -612,7 +564,7 @@ function startReading() {
   }
   
   // 获取当前页面的纯文本内容
-  const pageContent = pageContentRef.value;
+  const pageContent = getPageElement();
   if (!pageContent) return;
   
   // 提取文本内容（去除HTML标签）
@@ -663,7 +615,7 @@ function shareContent() {
   if (navigator.share) {
     // 获取当前页面内容
     const title = '分享阅读内容';
-    const text = `我正在阅读《深度学习基础》第${currentPageIndex.value + 1}页`;
+    const text = `我正在阅读第${currentPageIndex.value + 1}页`;
     const url = window.location.href;
     
     navigator.share({
@@ -695,44 +647,12 @@ function shareContent() {
 }
 
 onMounted(() => {
-  // 初始化：从URL参数中获取页码
   const urlParams = new URLSearchParams(window.location.search);
   const pageParam = urlParams.get('page');
   if (pageParam && !isNaN(parseInt(pageParam))) {
-    currentPageIndex.value = parseInt(pageParam);
+    bookStore.navigatePage(parseInt(pageParam));
   }
-  
-  // 初始化页面内容
-  // 模拟数据：这里简化示例，实际应用中可能需要从API获取
-  demoBookContent.value = [
-    '# 深度学习基础简介\n\n深度学习是机器学习的一个分支，它使用多层神经网络来模拟人脑的学习过程。通过处理大量数据，深度学习系统能够自动发现模式和特征，用于解决各种复杂的问题。\n\n## 主要应用领域\n\n* 计算机视觉\n* 自然语言处理\n* 语音识别\n* 游戏\n* 医疗诊断',
-    '# 第二章：神经网络基础\n\n神经网络是深度学习的核心组件，它由多个相互连接的神经元层组成。每个神经元接收输入，对其进行加权求和，然后通过激活函数产生输出。\n\n## 激活函数\n\n激活函数为神经网络引入非线性特性，常见的激活函数包括：\n\n* ReLU (Rectified Linear Unit)\n* Sigmoid\n* Tanh'
-    // 更多页面内容...
-  ];
-  
-  // 初始化章节数据
-  chapters.value = [
-    {
-      title: '第一章：深度学习简介',
-      sections: [
-        { title: '1.1 什么是深度学习', page: 0 },
-        { title: '1.2 应用领域', page: 0 }
-      ]
-    },
-    {
-      title: '第二章：神经网络基础',
-      sections: [
-        { title: '2.1 神经元模型', page: 1 },
-        { title: '2.2 激活函数', page: 1 }
-      ]
-    }
-    // 更多章节...
-  ];
-  
-  // 更新当前章节
-  updateCurrentChapter();
-  
-  // 从本地存储加载笔记
+
   const savedNotes = localStorage.getItem('pageNotes');
   if (savedNotes) {
     try {
@@ -741,6 +661,10 @@ onMounted(() => {
       console.error('加载笔记失败:', error);
     }
   }
+});
+
+watch(() => bookStore.capturedPages.length, () => {
+  showChapterNav.value = false;
 });
 </script>
 
