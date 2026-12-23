@@ -2,6 +2,9 @@
 node_modules/
 frontend/node_modules/
 backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
 npm-debug.log
 yarn-debug.log
 yarn-error.log
@@ -29,7 +32,6 @@ Thumbs.db
 
 .windsurfrules
 cline_mcp_settings.json
-*.md
 frontend/print-structure.py
 /frontend/src/assets/styles/
 /\345\205\266\344\273\226/

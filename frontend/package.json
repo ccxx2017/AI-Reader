@@ -9,7 +9,7 @@
     "lint": "eslint --ext .vue,.ts,.js src",
     "lint-fix": "eslint --ext .vue,.ts,.js src --fix || exit 0",
     "type-check": "vue-tsc --noEmit",
-    "prepare": "husky install"
+    "prepare": "husky install || true"
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^6.4.2",

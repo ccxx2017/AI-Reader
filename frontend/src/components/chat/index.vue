@@ -67,7 +67,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick } from 'vue';
+import { ref, onMounted, onBeforeUnmount, nextTick, computed } from 'vue';
 import ChatHeader from './ChatHeader.vue';
 import ChatMessages from './ChatMessages.vue';
 import QuestionSuggestions from './QuestionSuggestions.vue';
@@ -75,45 +75,23 @@ import LearningTools from './LearningTools.vue';
 import ChatInput from './ChatInput.vue';
 import SettingsPanel from './SettingsPanel.vue';
 import DrawingTool from './DrawingTool.vue';
+import { useBookStore } from '../../store/modules/book';
+import { useEventBus } from '../../composables/useEventBus';
+import chatService from '../../services/chatService';
 
-// 消息列表
+const bookStore = useBookStore();
+const eventBus = useEventBus();
+
 const messages = ref([
   {
     id: 1,
     type: 'system',
-    content: '你好！我是你的AI阅读助手。我已经理解了你正在阅读的内容，有什么可以帮助你的吗？',
-    timestamp: Date.now() - 6000000
-  },
-  {
-    id: 2,
-    type: 'user',
-    content: '你能解释一下深度学习与传统机器学习的主要区别吗？',
-    timestamp: Date.now() - 300000
-  },
-  {
-    id: 3,
-    type: 'assistant',
-    content: `根据你正在阅读的内容，深度学习与传统机器学习的主要区别有：
-
-- 特征工程：传统机器学习需要手动特征工程，而深度学习能够自动学习特征
-- 数据量要求：深度学习通常需要大量数据，而传统方法可以在较小数据集上表现良好
-- 计算资源：深度学习对计算资源要求更高，通常需要GPU加速
-- 可解释性：传统机器学习方法通常可解释性更强，而深度学习常被视为"黑盒"
-
-你可以在第16页的表格中找到这些信息的详细比较。`,
-    timestamp: Date.now() - 240000,
-    favorited: false
-  },
-  {
-    id: 4,
-    type: 'user',
-    content: '什么情况下应该选择深度学习而不是传统机器学习方法？',
-    timestamp: Date.now() - 5000
+    content: '你好！我是你的AI阅读助手。你可以先阅读示例页面，或在左侧拍照/上传书籍页面，然后向我提问。',
+    timestamp: Date.now()
   }
 ]);
 
-// 思考状态
-const isThinking = ref(true);
+const isThinking = ref(false);
 
 // 用户输入
 const userInput = ref('');
@@ -150,19 +128,27 @@ const aiSettings = ref({
 const chatContainer = ref(null);
 
 // 问题建议列表
-const questionSuggestions = ref([
-  { text: '深度学习适用于哪些领域？', level: 'basic' },
-  { text: '如何选择合适的神经网络架构？', level: 'advanced' },
-  { text: '迁移学习如何解决数据稀缺问题？', level: 'expert' },
-  { text: '反向传播算法的数学原理是什么？', level: 'expert' },
-  { text: '深度学习模型参数调优有哪些策略？', level: 'advanced' }
-]);
+const questionSuggestions = computed(() => {
+  if (bookStore.contentSource === 'captured') {
+    return [
+      { text: '这一页的主要内容是什么？', level: 'basic' },
+      { text: '请解释这一页里的关键概念。', level: 'advanced' },
+      { text: '这一页有哪些值得记住的要点？', level: 'advanced' }
+    ];
+  }
+  return [
+    { text: '深度学习适用于哪些领域？', level: 'basic' },
+    { text: '神经网络的激活函数有什么作用？', level: 'advanced' },
+    { text: '请用更简单的话解释当前页面。', level: 'basic' }
+  ];
+});
 
-// 历史相关问题
-const relatedHistoryQuestions = ref([
-  '深度学习训练时如何避免过拟合？',
-  '卷积神经网络与循环神经网络的区别？'
-]);
+const relatedHistoryQuestions = computed(() => {
+  return messages.value
+    .filter(msg => msg.type === 'user')
+    .slice(-3)
+    .map(msg => msg.content);
+});
 
 // 打开个性化设置面板
 function openSettingsPanel() {
@@ -207,26 +193,11 @@ function toggleFavorite() {
 
 // 解释调节功能
 function explainSimpler() {
-  isThinking.value = true;
-  
-  // 模拟请求延迟
-  setTimeout(() => {
-    // 添加更简单的解释
-    messages.value.push({
-      id: Date.now(),
-      type: 'assistant',
-      content: '简单来说，传统机器学习像是按照特定规则做决策，你需要告诉它哪些特征重要；而深度学习就像人脑，能自己学习哪些特征重要，但需要大量数据和强大计算机。当你有海量数据和足够计算资源时，选择深度学习；数据少或需要模型具有高解释性，传统方法可能是更好的选择。',
-      timestamp: Date.now(),
-      favorited: false
-    });
-    
-    isThinking.value = false;
-    scrollToBottom();
-  }, 1500);
+  sendPreparedMessage('请用更简单的语言解释刚才的内容。', 'simple');
 }
 
 function explainDetailed() {
-  // 类似于explainSimpler的实现
+  sendPreparedMessage('请更详细地解释刚才的内容，并补充例子。', 'detailed');
 }
 
 // 使用问题建议
@@ -288,52 +259,77 @@ function openCameraUpload() {
   console.log('打开相机上传');
 }
 
-// 发送消息
-function sendMessage() {
-  if (!userInput.value.trim()) return;
-  
-  // 添加用户消息
-  messages.value.push({
-    id: Date.now(),
-    type: 'user',
-    content: userInput.value,
-    timestamp: Date.now()
-  });
-  
-  // 清空输入框
-  const currentInput = userInput.value;
-  userInput.value = '';
-  
-  // 滚动到底部
-  scrollToBottom();
-  
-  // 显示"思考中"状态
+function historyForApi() {
+  return messages.value
+    .filter(msg => msg.type === 'user' || msg.type === 'assistant')
+    .slice(-10)
+    .map(msg => ({
+      role: msg.type === 'user' ? 'user' : 'assistant',
+      content: msg.content
+    }));
+}
+
+async function requestAssistantReply(message, style = 'balanced', selection = '', history = []) {
   isThinking.value = true;
-  
-  // 模拟请求延迟
-  setTimeout(() => {
-    // 添加AI回复
+  scrollToBottom();
+
+  try {
+    const result = await chatService.sendMessage({
+      message,
+      page_content: bookStore.currentPageContent,
+      page_number: bookStore.currentPageIndex + 1,
+      selection,
+      history,
+      style
+    });
+
     messages.value.push({
       id: Date.now(),
       type: 'assistant',
-      content: generateMockResponse(currentInput),
+      content: result.content || '这次没有得到有效回答，请换一种问法再试。',
       timestamp: Date.now(),
       favorited: false
     });
-    
+  } catch (error) {
+    const detail = error?.error || error?.message || '问答失败，请稍后重试。';
+    messages.value.push({
+      id: Date.now(),
+      type: 'assistant',
+      content: detail,
+      timestamp: Date.now(),
+      favorited: false
+    });
+  } finally {
     isThinking.value = false;
     scrollToBottom();
-  }, 1500);
+  }
 }
 
-// 模拟回复内容生成
-function generateMockResponse(input) {
-  // 简单的模拟回复，实际应用中会从后端API获取
-  if (input.includes('深度学习') || input.includes('机器学习')) {
-    return '深度学习适合用于有大量数据、复杂模式识别任务的场景，例如：\n\n1. 图像与视觉识别\n2. 自然语言处理\n3. 语音识别\n4. 推荐系统\n\n相比传统方法，在这些领域深度学习通常能提供更高的精度，但代价是需要更多计算资源和训练数据。如果数据量有限或需要模型具有高解释性，传统机器学习可能是更好的选择。';
-  }
-  
-  return '感谢您的问题。基于您正在阅读的内容，这是一个有趣的话题。您可以在书的第18-25页找到相关讨论。您还想了解这个主题的哪些具体方面？';
+function sendMessage() {
+  if (!userInput.value.trim() || isThinking.value) return;
+
+  const currentInput = userInput.value.trim();
+  const history = historyForApi();
+  messages.value.push({
+    id: Date.now(),
+    type: 'user',
+    content: currentInput,
+    timestamp: Date.now()
+  });
+  userInput.value = '';
+  requestAssistantReply(currentInput, 'balanced', '', history);
+}
+
+function sendPreparedMessage(message, style = 'balanced', selection = '') {
+  if (!message.trim() || isThinking.value) return;
+  const history = historyForApi();
+  messages.value.push({
+    id: Date.now(),
+    type: 'user',
+    content: message,
+    timestamp: Date.now()
+  });
+  requestAssistantReply(message, style, selection, history);
 }
 
 // 滚动到底部
@@ -356,9 +352,30 @@ function toggleTools() {
   showTools.value = !showTools.value;
 }
 
+let stopAskAi = null;
+let stopPageCaptured = null;
+
 onMounted(() => {
-  // 初始滚动到底部
   scrollToBottom();
+  stopAskAi = eventBus.on('ask-ai', payload => {
+    sendPreparedMessage(payload.message, 'balanced', payload.selection || '');
+  });
+  stopPageCaptured = eventBus.on('page-captured', page => {
+    messages.value.push({
+      id: Date.now(),
+      type: 'system',
+      content: `已载入新识别的第${bookStore.capturedPages.length}页。你可以直接问我这一页的内容。`,
+      timestamp: Date.now()
+    });
+    if (page?.text) {
+      scrollToBottom();
+    }
+  });
+});
+
+onBeforeUnmount(() => {
+  if (stopAskAi) stopAskAi();
+  if (stopPageCaptured) stopPageCaptured();
 });
 </script>
 

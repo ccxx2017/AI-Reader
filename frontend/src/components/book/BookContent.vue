@@ -7,7 +7,7 @@
         <div class="page" 
              @mouseup="$emit('handle-text-selection')" 
              @contextmenu.prevent
-             :ref="el => { if(el) pageContentRef = el }">
+             ref="pageEl">
           <div v-html="displayContent"></div>
         </div>
       </div>
@@ -16,18 +16,16 @@
 </template>
 
 <script setup>
-import { watch } from 'vue';
+import { ref, watch } from 'vue';
 
 const props = defineProps({
   displayContent: {
     type: String,
     required: true
-  },
-  pageContentRef: {
-    type: Object,
-    required: true
   }
 });
+
+const pageEl = ref(null);
 
 defineEmits(['handle-text-selection']);
 
